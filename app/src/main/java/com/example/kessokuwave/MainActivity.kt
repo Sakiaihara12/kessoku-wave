@@ -3,28 +3,41 @@ package com.example.kessokuwave
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.kessokuwave.audio.PlaybackService
@@ -98,12 +111,13 @@ fun KessokuWaveApp(player: MediaController?) {
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var currentArtist by remember { mutableStateOf("") }
+    var audioFormatInfo by remember { mutableStateOf("32-bit Float • DSP Bypass") }
+    var currentArtwork by remember { mutableStateOf<ImageBitmap?>(null) }
     var currentDurationMs by remember { mutableLongStateOf(0L) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
 
-    // Pantau perubahan status Play/Pause & pindah lagu otomatis
     DisposableEffect(player) {
         if (player == null) return@DisposableEffect onDispose {}
 
@@ -116,12 +130,22 @@ fun KessokuWaveApp(player: MediaController?) {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString()
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentDurationMs = player.duration.coerceAtLeast(0L)
+                currentArtwork = extractArtwork(player.mediaMetadata.artworkData)
+            }
+
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                currentArtwork = extractArtwork(mediaMetadata.artworkData)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     currentDurationMs = player.duration.coerceAtLeast(0L)
                 }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                audioFormatInfo = extractAudioFormatInfo(tracks)
+                currentArtwork = extractArtwork(player.mediaMetadata.artworkData)
             }
         }
 
@@ -131,6 +155,8 @@ fun KessokuWaveApp(player: MediaController?) {
         currentArtist = player.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
         currentDurationMs = player.duration.coerceAtLeast(0L)
         currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+        audioFormatInfo = extractAudioFormatInfo(player.currentTracks)
+        currentArtwork = extractArtwork(player.mediaMetadata.artworkData)
 
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
@@ -185,21 +211,40 @@ fun KessokuWaveApp(player: MediaController?) {
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        // Info Lagu
-                        Text(
-                            text = currentTitle ?: "",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "$currentArtist • 32-bit Float • DSP Bypass",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        // Info Lagu + Album Art
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (currentArtwork != null) {
+                                Image(
+                                    bitmap = currentArtwork!!,
+                                    contentDescription = "Album Art",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentTitle ?: "",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$currentArtist • $audioFormatInfo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
 
                         // Seekbar
                         val maxDuration = currentDurationMs.coerceAtLeast(1L).toFloat()
@@ -289,8 +334,13 @@ fun KessokuWaveApp(player: MediaController?) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(folders) { _, folder ->
                         ListItem(
-                            headlineContent = { Text("📁 ${folder.name}", fontWeight = FontWeight.Medium) },
-                            supportingContent = { Text("${folder.path} • ${folder.tracks.size} lagu") },
+                            leadingContent = {
+                                if (folder.tracks.isNotEmpty()) {
+                                    TrackThumbnail(uri = folder.tracks.first().uri)
+                                }
+                            },
+                            headlineContent = { Text(folder.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text("${folder.path} • ${folder.tracks.size} lagu", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier.clickable { selectedFolder = folder }
                         )
                         HorizontalDivider()
@@ -300,6 +350,9 @@ fun KessokuWaveApp(player: MediaController?) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(selectedFolder!!.tracks) { index, track ->
                         ListItem(
+                            leadingContent = {
+                                TrackThumbnail(uri = track.uri)
+                            },
                             headlineContent = {
                                 Text(
                                     text = track.title,
@@ -350,4 +403,99 @@ private fun formatDuration(ms: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return "%d:%02d".format(minutes, seconds)
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun extractAudioFormatInfo(tracks: Tracks): String {
+    for (group in tracks.groups) {
+        if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+            val format = group.getTrackFormat(0)
+
+            val codec = format.sampleMimeType
+                ?.substringAfter('/')
+                ?.uppercase()
+                ?: "AUDIO"
+
+            val sampleRate = if (format.sampleRate != Format.NO_VALUE) {
+                val khz = format.sampleRate / 1000.0
+                if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else "%.1f kHz".format(khz)
+            } else {
+                ""
+            }
+
+            val bitDepth = when (format.pcmEncoding) {
+                C.ENCODING_PCM_8BIT -> "8-bit"
+                C.ENCODING_PCM_16BIT -> "16-bit"
+                C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "24-bit"
+                C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "32-bit"
+                C.ENCODING_PCM_FLOAT -> "32-bit float"
+                else -> ""
+            }
+
+            val parts = listOf(codec, sampleRate, bitDepth).filter { it.isNotEmpty() }
+            return if (parts.isNotEmpty()) {
+                "${parts.joinToString(" • ")} • 32-bit Float Out"
+            } else {
+                "32-bit Float Out"
+            }
+        }
+    }
+    return "32-bit Float • DSP Bypass"
+}
+
+private fun extractArtwork(data: ByteArray?): ImageBitmap? {
+    if (data == null || data.isEmpty()) return null
+    return BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap()
+}
+
+private val artworkCache = mutableMapOf<Uri, ImageBitmap?>()
+
+@Composable
+private fun TrackThumbnail(uri: Uri) {
+    val context = LocalContext.current
+    var bitmap by remember(uri) { mutableStateOf(artworkCache[uri]) }
+
+    LaunchedEffect(uri) {
+        if (!artworkCache.containsKey(uri)) {
+            val loaded = withContext(Dispatchers.IO) {
+                try {
+                    val retriever = MediaMetadataRetriever()
+                    retriever.setDataSource(context, uri)
+                    val data = retriever.embeddedPicture
+                    retriever.release()
+                    if (data != null && data.isNotEmpty()) {
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = 4
+                        }
+                        BitmapFactory.decodeByteArray(data, 0, data.size, opts)?.asImageBitmap()
+                    } else null
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            artworkCache[uri] = loaded
+            bitmap = loaded
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(6.dp))
+        )
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("♪", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
 }
