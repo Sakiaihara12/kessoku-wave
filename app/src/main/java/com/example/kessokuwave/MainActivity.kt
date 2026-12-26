@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -44,23 +46,61 @@ import com.example.kessokuwave.audio.PlaybackService
 import com.example.kessokuwave.data.LocalMusicScanner
 import com.example.kessokuwave.data.MusicFolder
 import com.example.kessokuwave.data.Track
-import com.example.kessokuwave.ui.theme.KessokuWaveTheme
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+// --- Palet Warna Tema Diablo (Tensura) ---
+private val DiabloBlack = Color(0xFF070709)       // Pitch Black / Obsidian (ramah OLED)
+private val DiabloSurface = Color(0xFF121216)     // Dark Charcoal untuk Mini Player & Bar
+private val DiabloCrimson = Color(0xFFC41E3A)     // Merah Crimson khas mata/aura Diablo
+private val DiabloGold = Color(0xFFD4AF37)        // Emas elegan untuk aksen spek audio
+private val DiabloTextPrimary = Color(0xFFF2F0ED) // Putih tulang (nyaman di mata)
+private val DiabloTextMuted = Color(0xFF9A9691)   // Abu-abu hangat
+private val DiabloDivider = Color(0xFF1E1E24)     // Garis pemisah tipis
+
+private val DiabloColorScheme = darkColorScheme(
+    primary = DiabloCrimson,
+    onPrimary = Color.White,
+    secondary = DiabloGold,
+    onSecondary = DiabloBlack,
+    background = DiabloBlack,
+    onBackground = DiabloTextPrimary,
+    surface = DiabloSurface,
+    onSurface = DiabloTextPrimary,
+    surfaceVariant = Color(0xFF1A1A20),
+    onSurfaceVariant = DiabloTextMuted,
+    outline = DiabloDivider
+)
+
 class MainActivity : ComponentActivity() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController by mutableStateOf<MediaController?>(null)
+    private var selectedFolder by mutableStateOf<MusicFolder?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Intercept tombol Back & swipe back langsung di level Activity
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (selectedFolder != null) {
+                    selectedFolder = null
+                } else {
+                    moveTaskToBack(true)
+                }
+            }
+        })
+
         setContent {
-            KessokuWaveTheme {
-                KessokuWaveApp(player = mediaController)
+            MaterialTheme(colorScheme = DiabloColorScheme) {
+                KessokuWaveApp(
+                    player = mediaController,
+                    selectedFolder = selectedFolder,
+                    onSelectFolder = { selectedFolder = it }
+                )
             }
         }
     }
@@ -84,7 +124,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KessokuWaveApp(player: MediaController?) {
+fun KessokuWaveApp(
+    player: MediaController?,
+    selectedFolder: MusicFolder?,
+    onSelectFolder: (MusicFolder?) -> Unit
+) {
     val context = LocalContext.current
 
     val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -106,12 +150,11 @@ fun KessokuWaveApp(player: MediaController?) {
     }
 
     var folders by remember { mutableStateOf<List<MusicFolder>>(emptyList()) }
-    var selectedFolder by remember { mutableStateOf<MusicFolder?>(null) }
 
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var currentArtist by remember { mutableStateOf("") }
-    var audioFormatInfo by remember { mutableStateOf("32-bit Float • DSP Bypass") }
+    var audioFormatInfo by remember { mutableStateOf("32-bit Float Out") }
     var currentArtwork by remember { mutableStateOf<ImageBitmap?>(null) }
     var currentDurationMs by remember { mutableLongStateOf(0L) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -182,19 +225,26 @@ fun KessokuWaveApp(player: MediaController?) {
     }
 
     Scaffold(
+        containerColor = DiabloBlack,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = DiabloBlack,
+                    titleContentColor = DiabloTextPrimary,
+                    navigationIconContentColor = DiabloGold
+                ),
                 title = {
                     Text(
                         text = selectedFolder?.name ?: "Kessoku Wave",
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
                     if (selectedFolder != null) {
-                        TextButton(onClick = { selectedFolder = null }) {
-                            Text("← Back")
+                        TextButton(onClick = { onSelectFolder(null) }) {
+                            Text("← Back", color = DiabloGold)
                         }
                     }
                 }
@@ -203,15 +253,16 @@ fun KessokuWaveApp(player: MediaController?) {
         bottomBar = {
             if (currentTitle != null && player != null) {
                 Surface(
-                    tonalElevation = 6.dp,
+                    color = DiabloSurface,
+                    tonalElevation = 8.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        // Info Lagu + Album Art
+                        // Info Lagu + Album Art (3 baris rapi: Judul, Artis, Spek Audio)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -222,7 +273,7 @@ fun KessokuWaveApp(player: MediaController?) {
                                     contentDescription = "Album Art",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(52.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -233,13 +284,23 @@ fun KessokuWaveApp(player: MediaController?) {
                                     text = currentTitle ?: "",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
+                                    color = DiabloTextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (currentArtist.isNotEmpty()) {
+                                    Text(
+                                        text = currentArtist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DiabloTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
-                                    text = "$currentArtist • $audioFormatInfo",
+                                    text = audioFormatInfo,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = DiabloGold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -262,6 +323,11 @@ fun KessokuWaveApp(player: MediaController?) {
                                 isDraggingSlider = false
                             },
                             valueRange = 0f..maxDuration,
+                            colors = SliderDefaults.colors(
+                                thumbColor = DiabloCrimson,
+                                activeTrackColor = DiabloCrimson,
+                                inactiveTrackColor = DiabloDivider
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
@@ -272,15 +338,17 @@ fun KessokuWaveApp(player: MediaController?) {
                         ) {
                             Text(
                                 text = formatDuration(displayPos.toLong()),
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DiabloTextMuted
                             )
                             Text(
                                 text = formatDuration(currentDurationMs),
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DiabloTextMuted
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         // Tombol Prev / Play-Pause / Next
                         Row(
@@ -288,19 +356,29 @@ fun KessokuWaveApp(player: MediaController?) {
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(onClick = { player.seekToPreviousMediaItem() }) {
+                            OutlinedButton(
+                                onClick = { player.seekToPreviousMediaItem() },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary)
+                            ) {
                                 Text("Prev")
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Button(
                                 onClick = {
                                     if (player.isPlaying) player.pause() else player.play()
-                                }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DiabloCrimson,
+                                    contentColor = Color.White
+                                )
                             ) {
                                 Text(if (isPlaying) "Pause" else "Play")
                             }
                             Spacer(modifier = Modifier.width(12.dp))
-                            OutlinedButton(onClick = { player.seekToNextMediaItem() }) {
+                            OutlinedButton(
+                                onClick = { player.seekToNextMediaItem() },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary)
+                            ) {
                                 Text("Next")
                             }
                         }
@@ -319,54 +397,83 @@ fun KessokuWaveApp(player: MediaController?) {
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Izin akses audio dibutuhkan untuk membaca folder FLAC lokal.")
+                    Text(
+                        "Izin akses audio dibutuhkan untuk membaca folder FLAC lokal.",
+                        color = DiabloTextPrimary
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = { permissionLauncher.launch(audioPermission) }) {
+                    Button(
+                        onClick = { permissionLauncher.launch(audioPermission) },
+                        colors = ButtonDefaults.buttonColors(containerColor = DiabloCrimson)
+                    ) {
                         Text("Izinkan Akses Musik")
                     }
                 }
             } else if (folders.isEmpty()) {
                 Text(
                     text = "Tidak ada file musik ditemukan di penyimpanan.",
+                    color = DiabloTextMuted,
                     modifier = Modifier.align(Alignment.Center)
                 )
             } else if (selectedFolder == null) {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(folders) { _, folder ->
                         ListItem(
+                            colors = ListItemDefaults.colors(containerColor = DiabloBlack),
                             leadingContent = {
                                 if (folder.tracks.isNotEmpty()) {
                                     TrackThumbnail(uri = folder.tracks.first().uri)
                                 }
                             },
-                            headlineContent = { Text(folder.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text("${folder.path} • ${folder.tracks.size} lagu", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.clickable { selectedFolder = folder }
+                            headlineContent = {
+                                Text(
+                                    folder.name,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DiabloTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    "${folder.path} • ${folder.tracks.size} lagu",
+                                    color = DiabloTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.clickable { onSelectFolder(folder) }
                         )
-                        HorizontalDivider()
+                        HorizontalDivider(color = DiabloDivider)
                     }
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(selectedFolder!!.tracks) { index, track ->
+                    itemsIndexed(selectedFolder.tracks) { index, track ->
                         ListItem(
+                            colors = ListItemDefaults.colors(containerColor = DiabloBlack),
                             leadingContent = {
                                 TrackThumbnail(uri = track.uri)
                             },
                             headlineContent = {
                                 Text(
                                     text = track.title,
+                                    color = DiabloTextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
                             supportingContent = {
-                                Text("${track.artist} • ${formatAudioSpecs(track)}")
+                                Text(
+                                    "${track.artist} • ${formatAudioSpecs(track)}",
+                                    color = DiabloTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
                             modifier = Modifier.clickable {
                                 if (player != null) {
-                                    // Masukkan semua lagu di folder ini ke antrean (queue)
-                                    val mediaItems = selectedFolder!!.tracks.map { t ->
+                                    val mediaItems = selectedFolder.tracks.map { t ->
                                         MediaItem.Builder()
                                             .setUri(t.uri)
                                             .setMediaMetadata(
@@ -384,7 +491,7 @@ fun KessokuWaveApp(player: MediaController?) {
                                 }
                             }
                         )
-                        HorizontalDivider()
+                        HorizontalDivider(color = DiabloDivider)
                     }
                 }
             }
@@ -489,12 +596,12 @@ private fun TrackThumbnail(uri: Uri) {
         )
     } else {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
+            color = DiabloSurface,
             shape = RoundedCornerShape(6.dp),
             modifier = Modifier.size(44.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("♪", style = MaterialTheme.typography.titleMedium)
+                Text("♪", style = MaterialTheme.typography.titleMedium, color = DiabloGold)
             }
         }
     }
