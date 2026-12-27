@@ -6,9 +6,9 @@ An offline-first, open-source Android music player built for local lossless libr
 > Built as an open-source portfolio & learning project for fellow audiophiles and IEM enthusiasts who want a clean, honest offline player without locking basic audio quality behind a pro subscription.
 
 ## 📦 Downloads & Releases
-- **[Download APK (v0.1.0 Pre-release)](https://github.com/Sakiaihara12/kessoku-wave/releases/tag/v0.1.0)** — Installable Android APK under the release **Assets**.
-- **[Source Code & Tag v0.1.0](https://github.com/Sakiaihara12/kessoku-wave/releases/tag/v0.1.0)** — Snapshot of the codebase at this release tag.
-- **[All Releases](https://github.com/Sakiaihara12/kessoku-wave/releases)** — Browse older builds, changelogs, and upcoming DSP milestones.
+- **[Download APK (v0.1 Pre-release)](https://github.com/Sakiaihara12/kessoku-wave/releases)** — Installable Android APK under the release **Assets** (or browse [Tags](https://github.com/Sakiaihara12/kessoku-wave/tags)).
+- **[Source Code ZIP (tag v0.1)](https://github.com/Sakiaihara12/kessoku-wave/archive/refs/tags/v0.1.zip)** — Direct source archive snapshot at tag `v0.1`.
+- **[All Releases](https://github.com/Sakiaihara12/kessoku-wave/releases)** — Browse builds, changelogs, and upcoming DSP milestones.
 
 ---
 
