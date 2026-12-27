@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -49,14 +48,18 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.kessokuwave.audio.AudioEngineFactory
+import com.example.kessokuwave.audio.DspPresetManager
 import com.example.kessokuwave.audio.PlaybackService
 import com.example.kessokuwave.data.LocalMusicScanner
 import com.example.kessokuwave.data.MusicFolder
 import com.example.kessokuwave.data.Track
+import com.example.kessokuwave.ui.DspControlPanel
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 // --- Palet Warna Tema Diablo (Tensura) ---
 private val DiabloBlack = Color(0xFF070709)       // Pitch Black / Obsidian (ramah OLED)
@@ -88,8 +91,12 @@ class MainActivity : ComponentActivity() {
     private var selectedFolder by mutableStateOf<MusicFolder?>(null)
     private var isNowPlayingExpanded by mutableStateOf(false)
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Muat setting DSP (Preamp, Limiter, 10-Band EQ) yang tersimpan
+        DspPresetManager.loadState(this, AudioEngineFactory.dspProcessor)
 
         // Urutan tombol Back: Now Playing -> Daftar Lagu -> Daftar Folder -> Minimize
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -132,6 +139,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KessokuWaveApp(
@@ -172,6 +180,21 @@ fun KessokuWaveApp(
     var currentPositionMs by remember { mutableLongStateOf(0L) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableFloatStateOf(0f) }
+
+    // --- State DSP Engine (v0.2) ---
+    val dsp = AudioEngineFactory.dspProcessor
+    var showDspSheet by remember { mutableStateOf(false) }
+    var isDspBypassed by remember { mutableStateOf(dsp.isBypassed) }
+    var isClipping by remember { mutableStateOf(dsp.isClipping) }
+
+    // Polling clipping indicator di Now Playing
+    LaunchedEffect(isPlaying, showDspSheet) {
+        while (isPlaying || showDspSheet) {
+            isDspBypassed = dsp.isBypassed
+            isClipping = dsp.isClipping
+            delay(100)
+        }
+    }
 
     DisposableEffect(player) {
         if (player == null) return@DisposableEffect onDispose {}
@@ -274,7 +297,6 @@ fun KessokuWaveApp(
                             .clickable { onSetNowPlayingExpanded(true) }
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            // Garis progress tipis warna Crimson di atas Mini Player
                             val progress = if (currentDurationMs > 0L) {
                                 (currentPositionMs.toFloat() / currentDurationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
@@ -485,6 +507,8 @@ fun KessokuWaveApp(
                     currentDurationMs = currentDurationMs,
                     isDraggingSlider = isDraggingSlider,
                     sliderPositionMs = sliderPositionMs,
+                    isDspBypassed = isDspBypassed,
+                    isClipping = isClipping,
                     onSliderChange = {
                         isDraggingSlider = true
                         sliderPositionMs = it
@@ -499,7 +523,21 @@ fun KessokuWaveApp(
                     },
                     onPrev = { player.seekToPreviousMediaItem() },
                     onNext = { player.seekToNextMediaItem() },
+                    onOpenDspSheet = { showDspSheet = true },
                     onCollapse = { onSetNowPlayingExpanded(false) }
+                )
+            }
+        }
+
+        // --- Modal Bottom Sheet: DSP Control Panel (Modular) ---
+        if (showDspSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showDspSheet = false },
+                containerColor = Color(0xFF0E0E10),
+                contentColor = DiabloTextPrimary
+            ) {
+                DspControlPanel(
+                    modifier = Modifier.navigationBarsPadding()
                 )
             }
         }
@@ -517,11 +555,14 @@ private fun NowPlayingScreen(
     currentDurationMs: Long,
     isDraggingSlider: Boolean,
     sliderPositionMs: Float,
+    isDspBypassed: Boolean,
+    isClipping: Boolean,
     onSliderChange: (Float) -> Unit,
     onSliderFinish: () -> Unit,
     onPlayPause: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onOpenDspSheet: () -> Unit,
     onCollapse: () -> Unit
 ) {
     Column(
@@ -533,45 +574,58 @@ private fun NowPlayingScreen(
             .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Header atas: tombol collapse ke Mini Player
+        // Header atas: tombol collapse + indikator CLIP
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onCollapse) {
-                Text("⌄ Collapse", color = DiabloGold, fontWeight = FontWeight.Medium)
+                Text("⌄ Collapse", color = DiabloTextMuted, fontSize = 14.sp)
             }
+
             Text(
                 text = "NOW PLAYING",
-                style = MaterialTheme.typography.labelSmall,
                 color = DiabloTextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.5.sp
             )
-            Spacer(modifier = Modifier.width(72.dp))
+
+            Text(
+                text = if (isClipping) "• CLIP" else " ",
+                color = DiabloCrimson,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .clickable(enabled = isClipping) { onOpenDspSheet() }
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Cover Album Besar & Tajam
-        Surface(
-            color = DiabloSurface,
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-        ) {
-            if (artwork != null) {
-                Image(
-                    bitmap = artwork,
-                    contentDescription = "Album Art",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
+        // Album Art Besar
+        if (artwork != null) {
+            Image(
+                bitmap = artwork,
+                contentDescription = "Album Art",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+        } else {
+            Surface(
+                color = DiabloSurface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+            ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text("♪", fontSize = 72.sp, color = DiabloGold)
+                    Text("♪", color = DiabloGold, fontSize = 64.sp)
                 }
             }
         }
@@ -581,44 +635,40 @@ private fun NowPlayingScreen(
         // Judul & Artis
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
             color = DiabloTextPrimary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = artist,
-            style = MaterialTheme.typography.bodyMedium,
-            color = DiabloTextMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Badge Spek Audio (Emas Diablo)
-        Surface(
-            color = DiabloSurface,
-            shape = RoundedCornerShape(20.dp)
-        ) {
+        if (artist.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = audioFormatInfo,
-                style = MaterialTheme.typography.labelSmall,
-                color = DiabloGold,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                text = artist,
+                color = DiabloTextMuted,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Seekbar + Durasi
+        // Info format audio
+        Text(
+            text = audioFormatInfo,
+            color = DiabloGold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Seekbar
         val maxDuration = currentDurationMs.coerceAtLeast(1L).toFloat()
         val displayPos = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat()
 
@@ -641,165 +691,100 @@ private fun NowPlayingScreen(
         ) {
             Text(
                 text = formatDuration(displayPos.toLong()),
-                style = MaterialTheme.typography.labelSmall,
-                color = DiabloTextMuted
+                color = DiabloTextMuted,
+                fontSize = 11.sp
             )
             Text(
                 text = formatDuration(currentDurationMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = DiabloTextMuted
+                color = DiabloTextMuted,
+                fontSize = 11.sp
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Kontrol Utama: Prev / Play-Pause besar Crimson / Next
+        // Kontrol Playback: Prev / Play-Pause / Next
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
-                onClick = onPrev,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Text("⏮ Prev")
+            TextButton(onClick = onPrev) {
+                Text("⏮", color = DiabloTextPrimary, fontSize = 26.sp)
             }
 
-            Button(
-                onClick = onPlayPause,
+            Surface(
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DiabloCrimson,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.size(72.dp),
-                contentPadding = PaddingValues(0.dp)
+                color = DiabloCrimson,
+                modifier = Modifier
+                    .size(68.dp)
+                    .clickable { onPlayPause() }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (isPlaying) "❚❚" else "▶",
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            TextButton(onClick = onNext) {
+                Text("⏭", color = DiabloTextPrimary, fontSize = 26.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Satu tombol terpadu DSP / EQ (tidak ada tombol Bypass dobel)
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = DiabloSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenDspSheet() }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPlaying) "❚❚" else "▶",
-                    fontSize = 22.sp,
+                    text = "DSP / EQ & Limiter",
+                    color = DiabloTextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (isDspBypassed) "BYPASSED" else "ACTIVE",
+                    color = if (isDspBypassed) DiabloTextMuted else DiabloCrimson,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
-
-            OutlinedButton(
-                onClick = onNext,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Text("Next ⏭")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Baris Tombol Cepat ala Poweramp (siap dihubungkan ke DSP Engine v0.2)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(DiabloSurface)
-                .padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            TextButton(onClick = { /* TODO v0.2: Buka panel EQ & Preamp */ }) {
-                Text("EQ / DSP", color = DiabloGold, style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = { /* TODO v0.2: Gain Staging / Volume */ }) {
-                Text("Gain / Vol", color = DiabloTextMuted, style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = { /* TODO v0.2: Bypass A/B */ }) {
-                Text("Bypass", color = DiabloTextMuted, style = MaterialTheme.typography.labelMedium)
-            }
         }
     }
 }
-
-private fun formatAudioSpecs(track: Track): String {
-    val codec = track.mimeType.substringAfter('/').uppercase()
-    val kbps = if (track.bitrate > 0) "${track.bitrate / 1000} kbps" else "Lossless"
-    return "$codec • $kbps"
-}
-
-private fun formatDuration(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0L)
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%d:%02d".format(minutes, seconds)
-}
-
-@androidx.annotation.OptIn(UnstableApi::class)
-private fun extractAudioFormatInfo(tracks: Tracks): String {
-    for (group in tracks.groups) {
-        if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
-            val format = group.getTrackFormat(0)
-
-            val codec = format.sampleMimeType
-                ?.substringAfter('/')
-                ?.uppercase()
-                ?: "AUDIO"
-
-            val sampleRate = if (format.sampleRate != Format.NO_VALUE) {
-                val khz = format.sampleRate / 1000.0
-                if (khz % 1.0 == 0.0) "${khz.toInt()} kHz" else "%.1f kHz".format(khz)
-            } else {
-                ""
-            }
-
-            val bitDepth = when (format.pcmEncoding) {
-                C.ENCODING_PCM_8BIT -> "8-bit"
-                C.ENCODING_PCM_16BIT -> "16-bit"
-                C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> "24-bit"
-                C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "32-bit"
-                C.ENCODING_PCM_FLOAT -> "32-bit float"
-                else -> ""
-            }
-
-            val parts = listOf(codec, sampleRate, bitDepth).filter { it.isNotEmpty() }
-            return if (parts.isNotEmpty()) {
-                "${parts.joinToString(" • ")} • 32-bit Float Out"
-            } else {
-                "32-bit Float Out"
-            }
-        }
-    }
-    return "32-bit Float • DSP Bypass"
-}
-
-private fun extractArtwork(data: ByteArray?): ImageBitmap? {
-    if (data == null || data.isEmpty()) return null
-    return BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap()
-}
-
-private val artworkCache = mutableMapOf<Uri, ImageBitmap?>()
 
 @Composable
 private fun TrackThumbnail(uri: Uri) {
     val context = LocalContext.current
-    var bitmap by remember(uri) { mutableStateOf(artworkCache[uri]) }
+    var bitmap by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(uri) {
-        if (!artworkCache.containsKey(uri)) {
-            val loaded = withContext(Dispatchers.IO) {
-                try {
-                    val retriever = MediaMetadataRetriever()
-                    retriever.setDataSource(context, uri)
-                    val data = retriever.embeddedPicture
-                    retriever.release()
-                    if (data != null && data.isNotEmpty()) {
-                        val opts = BitmapFactory.Options().apply {
-                            inSampleSize = 4
-                        }
-                        BitmapFactory.decodeByteArray(data, 0, data.size, opts)?.asImageBitmap()
-                    } else null
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            artworkCache[uri] = loaded
-            bitmap = loaded
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(context, uri)
+                val bytes = retriever.embeddedPicture
+                retriever.release()
+                if (bytes != null) {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                } else null
+            }.getOrNull()
         }
     }
 
@@ -809,18 +794,49 @@ private fun TrackThumbnail(uri: Uri) {
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(6.dp))
         )
     } else {
         Surface(
             color = DiabloSurface,
             shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("♪", style = MaterialTheme.typography.titleMedium, color = DiabloGold)
+                Text("♪", color = DiabloGold)
             }
         }
     }
+}
+
+private fun extractArtwork(bytes: ByteArray?): ImageBitmap? {
+    if (bytes == null || bytes.isEmpty()) return null
+    return runCatching {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun extractAudioFormatInfo(tracks: Tracks): String {
+    for (group in tracks.groups) {
+        if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+            val format = group.getTrackFormat(0)
+            val sampleRateKhz = if (format.sampleRate > 0) "${format.sampleRate / 1000f} kHz" else ""
+            val mime = format.sampleMimeType?.substringAfter("/")?.uppercase(Locale.US).orEmpty()
+            return listOf(mime, sampleRateKhz, "32-bit Float DSP").filter { it.isNotEmpty() }.joinToString(" • ")
+        }
+    }
+    return "32-bit Float DSP"
+}
+
+private fun formatAudioSpecs(track: Track): String {
+    return track.mimeType.substringAfter("/").uppercase(Locale.US)
+}
+
+private fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", min, sec)
 }
