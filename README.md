@@ -5,13 +5,18 @@ An offline-first, open-source Android music player built for local lossless libr
 > **Free forever. No ads, no paywalls, no tracking.**  
 > Built as an open-source portfolio & learning project for fellow audiophiles and IEM enthusiasts who want a clean, honest offline player without locking basic audio quality behind a pro subscription.
 
+## 📦 Downloads & Releases
+- **[Download APK (v0.1.0 Pre-release)](https://github.com/Sakiaihara12/kessoku-wave/releases/tag/v0.1.0)** — Installable Android APK under the release **Assets**.
+- **[Source Code & Tag v0.1.0](https://github.com/Sakiaihara12/kessoku-wave/releases/tag/v0.1.0)** — Snapshot of the codebase at this release tag.
+- **[All Releases](https://github.com/Sakiaihara12/kessoku-wave/releases)** — Browse older builds, changelogs, and upcoming DSP milestones.
+
 ---
 
 ## 🎯 Vision & Core Principles
-- **100% Offline & Folder-First:** Designed for people who organize their local FLAC collections in folders (Poweramp-style folder hierarchy), not just messy ID3 tags.
+- **100% Offline & Folder-First:** Designed for people who organize their local FLAC collections in folders (classic folder-hierarchy browsing), not just messy ID3 tags.
 - **Signal Path Transparency:** Clearly displays source file specs (codec, sample rate, bit depth, bitrate) alongside the active DSP and output status.
 - **No System Limiter Squashing:** Uses a **32-bit float** internal pipeline (`ENCODING_PCM_FLOAT`) with safe preamp headroom so dynamic range stays intact—whether you're using a 3.5mm jack, a basic Type-C dongle, or a dedicated USB DAC.
-- **Honest Engineering:** Kessoku Wave does *not* claim to replace mature native C++ engines like Poweramp or UAPP overnight. Instead, it documents a transparent, phased journey into Android audio pipelines, gain staging, and DSP design.
+- **Honest Engineering:** Kessoku Wave does *not* claim to replace mature native C++ engines from (Any Music Player) overnight. Instead, it documents a transparent, phased journey into Android audio pipelines, gain staging, and DSP design.
 
 ---
 
