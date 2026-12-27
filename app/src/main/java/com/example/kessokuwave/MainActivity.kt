@@ -13,11 +13,16 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,8 +35,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -79,17 +86,18 @@ class MainActivity : ComponentActivity() {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController by mutableStateOf<MediaController?>(null)
     private var selectedFolder by mutableStateOf<MusicFolder?>(null)
+    private var isNowPlayingExpanded by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Intercept tombol Back & swipe back langsung di level Activity
+        // Urutan tombol Back: Now Playing -> Daftar Lagu -> Daftar Folder -> Minimize
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (selectedFolder != null) {
-                    selectedFolder = null
-                } else {
-                    moveTaskToBack(true)
+                when {
+                    isNowPlayingExpanded -> isNowPlayingExpanded = false
+                    selectedFolder != null -> selectedFolder = null
+                    else -> moveTaskToBack(true)
                 }
             }
         })
@@ -99,7 +107,9 @@ class MainActivity : ComponentActivity() {
                 KessokuWaveApp(
                     player = mediaController,
                     selectedFolder = selectedFolder,
-                    onSelectFolder = { selectedFolder = it }
+                    onSelectFolder = { selectedFolder = it },
+                    isNowPlayingExpanded = isNowPlayingExpanded,
+                    onSetNowPlayingExpanded = { isNowPlayingExpanded = it }
                 )
             }
         }
@@ -127,7 +137,9 @@ class MainActivity : ComponentActivity() {
 fun KessokuWaveApp(
     player: MediaController?,
     selectedFolder: MusicFolder?,
-    onSelectFolder: (MusicFolder?) -> Unit
+    onSelectFolder: (MusicFolder?) -> Unit,
+    isNowPlayingExpanded: Boolean,
+    onSetNowPlayingExpanded: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -192,7 +204,7 @@ fun KessokuWaveApp(
             }
         }
 
-        // Sinkronisasi state awal kalau musik sudah jalan di background
+        // Sinkronisasi state awal
         isPlaying = player.isPlaying
         currentTitle = player.currentMediaItem?.mediaMetadata?.title?.toString()
         currentArtist = player.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
@@ -224,276 +236,482 @@ fun KessokuWaveApp(
         }
     }
 
-    Scaffold(
-        containerColor = DiabloBlack,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = DiabloBlack,
-                    titleContentColor = DiabloTextPrimary,
-                    navigationIconContentColor = DiabloGold
-                ),
-                title = {
-                    Text(
-                        text = selectedFolder?.name ?: "Kessoku Wave",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                navigationIcon = {
-                    if (selectedFolder != null) {
-                        TextButton(onClick = { onSelectFolder(null) }) {
-                            Text("← Back", color = DiabloGold)
+    Box(modifier = Modifier.fillMaxSize().background(DiabloBlack)) {
+        Scaffold(
+            containerColor = DiabloBlack,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = DiabloBlack,
+                        titleContentColor = DiabloTextPrimary,
+                        navigationIconContentColor = DiabloGold
+                    ),
+                    title = {
+                        Text(
+                            text = selectedFolder?.name ?: "Kessoku Wave",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    navigationIcon = {
+                        if (selectedFolder != null) {
+                            TextButton(onClick = { onSelectFolder(null) }) {
+                                Text("← Back", color = DiabloGold)
+                            }
                         }
                     }
-                }
-            )
-        },
-        bottomBar = {
-            if (currentTitle != null && player != null) {
-                Surface(
-                    color = DiabloSurface,
-                    tonalElevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
+                )
+            },
+            bottomBar = {
+                // Mini Player Ringkas — klik untuk membesar ke Now Playing Full-Screen
+                if (currentTitle != null && player != null) {
+                    Surface(
+                        color = DiabloSurface,
+                        tonalElevation = 8.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .clickable { onSetNowPlayingExpanded(true) }
                     ) {
-                        // Info Lagu + Album Art (3 baris rapi: Judul, Artis, Spek Audio)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (currentArtwork != null) {
-                                Image(
-                                    bitmap = currentArtwork!!,
-                                    contentDescription = "Album Art",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                            }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            // Garis progress tipis warna Crimson di atas Mini Player
+                            val progress = if (currentDurationMs > 0L) {
+                                (currentPositionMs.toFloat() / currentDurationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp),
+                                color = DiabloCrimson,
+                                trackColor = DiabloDivider
+                            )
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = currentTitle ?: "",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DiabloTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (currentArtist.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (currentArtwork != null) {
+                                    Image(
+                                        bitmap = currentArtwork!!,
+                                        contentDescription = "Album Art",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                } else {
+                                    Surface(
+                                        color = Color(0xFF1A1A20),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.size(46.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("♪", color = DiabloGold)
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = currentArtist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DiabloTextMuted,
+                                        text = currentTitle ?: "",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DiabloTextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (currentArtist.isNotEmpty()) {
+                                        Text(
+                                            text = currentArtist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DiabloTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = audioFormatInfo,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DiabloGold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
 
-                        // Seekbar
-                        val maxDuration = currentDurationMs.coerceAtLeast(1L).toFloat()
-                        val displayPos = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat()
+                                Spacer(modifier = Modifier.width(8.dp))
 
-                        Slider(
-                            value = displayPos.coerceIn(0f, maxDuration),
-                            onValueChange = {
-                                isDraggingSlider = true
-                                sliderPositionMs = it
-                            },
-                            onValueChangeFinished = {
-                                player.seekTo(sliderPositionMs.toLong())
-                                currentPositionMs = sliderPositionMs.toLong()
-                                isDraggingSlider = false
-                            },
-                            valueRange = 0f..maxDuration,
-                            colors = SliderDefaults.colors(
-                                thumbColor = DiabloCrimson,
-                                activeTrackColor = DiabloCrimson,
-                                inactiveTrackColor = DiabloDivider
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        // Durasi kiri & kanan
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = formatDuration(displayPos.toLong()),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DiabloTextMuted
-                            )
-                            Text(
-                                text = formatDuration(currentDurationMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DiabloTextMuted
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Tombol Prev / Play-Pause / Next
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { player.seekToPreviousMediaItem() },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary)
-                            ) {
-                                Text("Prev")
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Button(
-                                onClick = {
-                                    if (player.isPlaying) player.pause() else player.play()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DiabloCrimson,
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text(if (isPlaying) "Pause" else "Play")
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            OutlinedButton(
-                                onClick = { player.seekToNextMediaItem() },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary)
-                            ) {
-                                Text("Next")
+                                Button(
+                                    onClick = {
+                                        if (player.isPlaying) player.pause() else player.play()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DiabloCrimson,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                ) {
+                                    Text(if (isPlaying) "Pause" else "Play")
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (!hasPermission) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        "Izin akses audio dibutuhkan untuk membaca folder FLAC lokal.",
-                        color = DiabloTextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { permissionLauncher.launch(audioPermission) },
-                        colors = ButtonDefaults.buttonColors(containerColor = DiabloCrimson)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (!hasPermission) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Izinkan Akses Musik")
-                    }
-                }
-            } else if (folders.isEmpty()) {
-                Text(
-                    text = "Tidak ada file musik ditemukan di penyimpanan.",
-                    color = DiabloTextMuted,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            } else if (selectedFolder == null) {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(folders) { _, folder ->
-                        ListItem(
-                            colors = ListItemDefaults.colors(containerColor = DiabloBlack),
-                            leadingContent = {
-                                if (folder.tracks.isNotEmpty()) {
-                                    TrackThumbnail(uri = folder.tracks.first().uri)
-                                }
-                            },
-                            headlineContent = {
-                                Text(
-                                    folder.name,
-                                    fontWeight = FontWeight.Medium,
-                                    color = DiabloTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    "${folder.path} • ${folder.tracks.size} lagu",
-                                    color = DiabloTextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier.clickable { onSelectFolder(folder) }
+                        Text(
+                            "Izin akses audio dibutuhkan untuk membaca folder FLAC lokal.",
+                            color = DiabloTextPrimary
                         )
-                        HorizontalDivider(color = DiabloDivider)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = { permissionLauncher.launch(audioPermission) },
+                            colors = ButtonDefaults.buttonColors(containerColor = DiabloCrimson)
+                        ) {
+                            Text("Izinkan Akses Musik")
+                        }
                     }
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(selectedFolder.tracks) { index, track ->
-                        ListItem(
-                            colors = ListItemDefaults.colors(containerColor = DiabloBlack),
-                            leadingContent = {
-                                TrackThumbnail(uri = track.uri)
-                            },
-                            headlineContent = {
-                                Text(
-                                    text = track.title,
-                                    color = DiabloTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    "${track.artist} • ${formatAudioSpecs(track)}",
-                                    color = DiabloTextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier.clickable {
-                                if (player != null) {
-                                    val mediaItems = selectedFolder.tracks.map { t ->
-                                        MediaItem.Builder()
-                                            .setUri(t.uri)
-                                            .setMediaMetadata(
-                                                MediaMetadata.Builder()
-                                                    .setTitle(t.title)
-                                                    .setArtist(t.artist)
-                                                    .setAlbumTitle(t.album)
-                                                    .build()
-                                            )
-                                            .build()
+                } else if (folders.isEmpty()) {
+                    Text(
+                        text = "Tidak ada file musik ditemukan di penyimpanan.",
+                        color = DiabloTextMuted,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else if (selectedFolder == null) {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(folders) { _, folder ->
+                            ListItem(
+                                colors = ListItemDefaults.colors(containerColor = DiabloBlack),
+                                leadingContent = {
+                                    if (folder.tracks.isNotEmpty()) {
+                                        TrackThumbnail(uri = folder.tracks.first().uri)
                                     }
-                                    player.setMediaItems(mediaItems, index, 0L)
-                                    player.prepare()
-                                    player.play()
+                                },
+                                headlineContent = {
+                                    Text(
+                                        folder.name,
+                                        fontWeight = FontWeight.Medium,
+                                        color = DiabloTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        "${folder.path} • ${folder.tracks.size} lagu",
+                                        color = DiabloTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.clickable { onSelectFolder(folder) }
+                            )
+                            HorizontalDivider(color = DiabloDivider)
+                        }
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(selectedFolder.tracks) { index, track ->
+                            ListItem(
+                                colors = ListItemDefaults.colors(containerColor = DiabloBlack),
+                                leadingContent = {
+                                    TrackThumbnail(uri = track.uri)
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = track.title,
+                                        color = DiabloTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        "${track.artist} • ${formatAudioSpecs(track)}",
+                                        color = DiabloTextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.clickable {
+                                    if (player != null) {
+                                        val mediaItems = selectedFolder.tracks.map { t ->
+                                            MediaItem.Builder()
+                                                .setUri(t.uri)
+                                                .setMediaMetadata(
+                                                    MediaMetadata.Builder()
+                                                        .setTitle(t.title)
+                                                        .setArtist(t.artist)
+                                                        .setAlbumTitle(t.album)
+                                                        .build()
+                                                )
+                                                .build()
+                                        }
+                                        player.setMediaItems(mediaItems, index, 0L)
+                                        player.prepare()
+                                        player.play()
+                                        onSetNowPlayingExpanded(true)
+                                    }
                                 }
-                            }
-                        )
-                        HorizontalDivider(color = DiabloDivider)
+                            )
+                            HorizontalDivider(color = DiabloDivider)
+                        }
                     }
                 }
+            }
+        }
+
+        // --- Full-Screen "Now Playing" gaya Poweramp ---
+        AnimatedVisibility(
+            visible = isNowPlayingExpanded && currentTitle != null && player != null,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it })
+        ) {
+            if (player != null) {
+                NowPlayingScreen(
+                    title = currentTitle.orEmpty(),
+                    artist = currentArtist,
+                    audioFormatInfo = audioFormatInfo,
+                    artwork = currentArtwork,
+                    isPlaying = isPlaying,
+                    currentPositionMs = currentPositionMs,
+                    currentDurationMs = currentDurationMs,
+                    isDraggingSlider = isDraggingSlider,
+                    sliderPositionMs = sliderPositionMs,
+                    onSliderChange = {
+                        isDraggingSlider = true
+                        sliderPositionMs = it
+                    },
+                    onSliderFinish = {
+                        player.seekTo(sliderPositionMs.toLong())
+                        currentPositionMs = sliderPositionMs.toLong()
+                        isDraggingSlider = false
+                    },
+                    onPlayPause = {
+                        if (player.isPlaying) player.pause() else player.play()
+                    },
+                    onPrev = { player.seekToPreviousMediaItem() },
+                    onNext = { player.seekToNextMediaItem() },
+                    onCollapse = { onSetNowPlayingExpanded(false) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingScreen(
+    title: String,
+    artist: String,
+    audioFormatInfo: String,
+    artwork: ImageBitmap?,
+    isPlaying: Boolean,
+    currentPositionMs: Long,
+    currentDurationMs: Long,
+    isDraggingSlider: Boolean,
+    sliderPositionMs: Float,
+    onSliderChange: (Float) -> Unit,
+    onSliderFinish: () -> Unit,
+    onPlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onCollapse: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DiabloBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Header atas: tombol collapse ke Mini Player
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = onCollapse) {
+                Text("⌄ Collapse", color = DiabloGold, fontWeight = FontWeight.Medium)
+            }
+            Text(
+                text = "NOW PLAYING",
+                style = MaterialTheme.typography.labelSmall,
+                color = DiabloTextMuted,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.width(72.dp))
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Cover Album Besar & Tajam
+        Surface(
+            color = DiabloSurface,
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            if (artwork != null) {
+                Image(
+                    bitmap = artwork,
+                    contentDescription = "Album Art",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("♪", fontSize = 72.sp, color = DiabloGold)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Judul & Artis
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = DiabloTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = artist,
+            style = MaterialTheme.typography.bodyMedium,
+            color = DiabloTextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Badge Spek Audio (Emas Diablo)
+        Surface(
+            color = DiabloSurface,
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Text(
+                text = audioFormatInfo,
+                style = MaterialTheme.typography.labelSmall,
+                color = DiabloGold,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Seekbar + Durasi
+        val maxDuration = currentDurationMs.coerceAtLeast(1L).toFloat()
+        val displayPos = if (isDraggingSlider) sliderPositionMs else currentPositionMs.toFloat()
+
+        Slider(
+            value = displayPos.coerceIn(0f, maxDuration),
+            onValueChange = onSliderChange,
+            onValueChangeFinished = onSliderFinish,
+            valueRange = 0f..maxDuration,
+            colors = SliderDefaults.colors(
+                thumbColor = DiabloCrimson,
+                activeTrackColor = DiabloCrimson,
+                inactiveTrackColor = DiabloDivider
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDuration(displayPos.toLong()),
+                style = MaterialTheme.typography.labelSmall,
+                color = DiabloTextMuted
+            )
+            Text(
+                text = formatDuration(currentDurationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = DiabloTextMuted
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Kontrol Utama: Prev / Play-Pause besar Crimson / Next
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onPrev,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary),
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("⏮ Prev")
+            }
+
+            Button(
+                onClick = onPlayPause,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DiabloCrimson,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.size(72.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(
+                    text = if (isPlaying) "❚❚" else "▶",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onNext,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiabloTextPrimary),
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Next ⏭")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Baris Tombol Cepat ala Poweramp (siap dihubungkan ke DSP Engine v0.2)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(DiabloSurface)
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            TextButton(onClick = { /* TODO v0.2: Buka panel EQ & Preamp */ }) {
+                Text("EQ / DSP", color = DiabloGold, style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(onClick = { /* TODO v0.2: Gain Staging / Volume */ }) {
+                Text("Gain / Vol", color = DiabloTextMuted, style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(onClick = { /* TODO v0.2: Bypass A/B */ }) {
+                Text("Bypass", color = DiabloTextMuted, style = MaterialTheme.typography.labelMedium)
             }
         }
     }
